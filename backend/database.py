@@ -1,8 +1,9 @@
-"""SQLite database setup and connection helpers for the HR Onboarding prototype."""
+"""SQLite database setup, connection helpers, and audit logging."""
 
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
+from typing import Any
 
 DB_PATH = Path(__file__).resolve().parent / "hr_onboarding.db"
 
@@ -63,4 +64,57 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                user_email TEXT,
+                action TEXT NOT NULL,
+                entity TEXT NOT NULL,
+                entity_id TEXT,
+                details TEXT,
+                timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id TEXT NOT NULL,
+                risk TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
+            )
+            """
+        )
         conn.commit()
+
+
+def write_audit(
+    conn: sqlite3.Connection,
+    user: dict[str, Any] | sqlite3.Row | None,
+    action: str,
+    entity: str,
+    entity_id: str | int | None,
+    details: str | None = None,
+) -> None:
+    """Insert an audit log record using the active database connection."""
+    user_id = user["user_id"] if user is not None else None
+    user_email = user["email"] if user is not None else None
+    conn.execute(
+        """
+        INSERT INTO audit_log (user_id, user_email, action, entity, entity_id, details)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user_id,
+            user_email,
+            action,
+            entity,
+            str(entity_id) if entity_id is not None else None,
+            details,
+        ),
+    )

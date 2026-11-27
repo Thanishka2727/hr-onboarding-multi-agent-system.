@@ -1,4 +1,11 @@
-function TaskTable({ title, tasks, emptyText, updatingTaskId, onMarkCompleted }) {
+function TaskTable({
+  title,
+  tasks,
+  emptyText,
+  allowEdit,
+  updatingTaskId,
+  onMarkCompleted,
+}) {
   return (
     <div className="task-group">
       <div className="task-group-header">
@@ -19,7 +26,7 @@ function TaskTable({ title, tasks, emptyText, updatingTaskId, onMarkCompleted })
                 <th>Assigned Department</th>
                 <th>Due Date</th>
                 <th>Status</th>
-                <th>Action</th>
+                {allowEdit && <th>Action</th>}
               </tr>
             </thead>
             <tbody>
@@ -47,20 +54,22 @@ function TaskTable({ title, tasks, emptyText, updatingTaskId, onMarkCompleted })
                         {task.status}
                       </span>
                     </td>
-                    <td>
-                      {isPending ? (
-                        <button
-                          type="button"
-                          className="btn-complete btn-sm"
-                          disabled={isUpdating}
-                          onClick={() => onMarkCompleted(task.task_id)}
-                        >
-                          {isUpdating ? "Updating..." : "Mark as Completed"}
-                        </button>
-                      ) : (
-                        <span className="completed-note">Done</span>
-                      )}
-                    </td>
+                    {allowEdit && (
+                      <td>
+                        {isPending ? (
+                          <button
+                            type="button"
+                            className="btn-complete btn-sm"
+                            disabled={isUpdating}
+                            onClick={() => onMarkCompleted(task.task_id)}
+                          >
+                            {isUpdating ? "Updating..." : "Mark as Completed"}
+                          </button>
+                        ) : (
+                          <span className="completed-note">Done</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -75,6 +84,8 @@ function TaskTable({ title, tasks, emptyText, updatingTaskId, onMarkCompleted })
 export default function OnboardingTasksSection({
   selectedEmployee,
   tasks,
+  progress = null,
+  allowEdit = true,
   isLoading,
   error,
   notice,
@@ -108,6 +119,27 @@ export default function OnboardingTasksSection({
         )}
       </div>
 
+      {progress && (
+        <div className="progress-panel" aria-label="Onboarding progress">
+          <div className="progress-meta">
+            <span>
+              Checklist Progress:{" "}
+              <strong>
+                {progress.completed} / {progress.total}
+              </strong>{" "}
+              completed
+            </span>
+            <strong>{progress.percent}%</strong>
+          </div>
+          <div className="progress-track">
+            <div
+              className="progress-fill"
+              style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div
           className={`alert ${
@@ -139,9 +171,7 @@ export default function OnboardingTasksSection({
       ) : tasks.length === 0 ? (
         <div className="empty-state">
           No onboarding tasks generated yet for{" "}
-          <strong>{selectedEmployee.employee_name}</strong>. Click{" "}
-          <strong>Generate Onboarding Tasks</strong> in the table above to create
-          role-based tasks.
+          <strong>{selectedEmployee.employee_name}</strong>.
         </div>
       ) : (
         <div className="task-groups">
@@ -149,6 +179,7 @@ export default function OnboardingTasksSection({
             title="Pending Tasks"
             tasks={pendingTasks}
             emptyText="All onboarding tasks have been completed."
+            allowEdit={allowEdit}
             updatingTaskId={updatingTaskId}
             onMarkCompleted={onMarkCompleted}
           />
@@ -156,6 +187,7 @@ export default function OnboardingTasksSection({
             title="Completed Tasks"
             tasks={completedTasks}
             emptyText="No tasks completed yet."
+            allowEdit={allowEdit}
             updatingTaskId={updatingTaskId}
             onMarkCompleted={onMarkCompleted}
           />

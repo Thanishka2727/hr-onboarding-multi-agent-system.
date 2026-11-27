@@ -8,6 +8,25 @@ export function fetchEmployeeTasks(employeeId) {
   );
 }
 
+export function fetchEmployeeProgress(employeeId) {
+  return requestJson(
+    `/api/employees/${encodeURIComponent(employeeId)}/progress`,
+    {},
+    "Failed to load onboarding progress."
+  );
+}
+
+export function fetchDepartmentTasks(department) {
+  const query = department
+    ? `?department=${encodeURIComponent(department)}`
+    : "";
+  return requestJson(
+    `/api/tasks${query}`,
+    {},
+    "Failed to load department tasks."
+  );
+}
+
 export function generateEmployeeTasks(employeeId) {
   return requestJson(
     `/api/employees/${encodeURIComponent(employeeId)}/tasks/generate`,

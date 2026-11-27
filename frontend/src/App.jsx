@@ -8,10 +8,21 @@ import {
 } from "./api/client";
 import { createEmployee, fetchEmployees } from "./api/employees";
 import {
+  fetchAlerts,
+  fetchAuditLogs,
+  fetchRiskReport,
+  runMonitoringCheck,
+} from "./api/monitoring";
+import {
+  fetchDepartmentTasks,
+  fetchEmployeeProgress,
   fetchEmployeeTasks,
   generateEmployeeTasks,
   updateTaskStatus,
 } from "./api/tasks";
+import AtRiskPanel from "./components/AtRiskPanel";
+import AuditLogPanel from "./components/AuditLogPanel";
+import DepartmentTasksPanel from "./components/DepartmentTasksPanel";
 import EmployeeForm from "./components/EmployeeForm";
 import EmployeeTable from "./components/EmployeeTable";
 import LoginPage from "./components/LoginPage";
@@ -23,27 +34,55 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(Boolean(getStoredToken()));
   const [sessionMessage, setSessionMessage] = useState("");
 
+  // HR employee & task state
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
-
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [progress, setProgress] = useState(null);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState("");
   const [taskNotice, setTaskNotice] = useState(null);
   const [generatingEmployeeId, setGeneratingEmployeeId] = useState("");
   const [updatingTaskId, setUpdatingTaskId] = useState(null);
 
+  // HR monitoring & audit log state
+  const [risks, setRisks] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [monitoringLoading, setMonitoringLoading] = useState(false);
+  const [monitoringError, setMonitoringError] = useState("");
+  const [isRunningCheck, setIsRunningCheck] = useState(false);
+  const [checkNotice, setCheckNotice] = useState("");
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState("");
+
+  // IT / Manager department task queue state
+  const [deptTasks, setDeptTasks] = useState([]);
+  const [deptTasksLoading, setDeptTasksLoading] = useState(false);
+  const [deptTasksError, setDeptTasksError] = useState("");
+  const [deptNotice, setDeptNotice] = useState(null);
+
   const resetWorkspaceState = useCallback(() => {
     setEmployees([]);
     setLoadError("");
     setSelectedEmployee(null);
     setTasks([]);
+    setProgress(null);
     setTasksError("");
     setTaskNotice(null);
     setGeneratingEmployeeId("");
     setUpdatingTaskId(null);
+    setRisks([]);
+    setAlerts([]);
+    setMonitoringError("");
+    setCheckNotice("");
+    setAuditLogs([]);
+    setAuditError("");
+    setDeptTasks([]);
+    setDeptTasksError("");
+    setDeptNotice(null);
   }, []);
 
   const handleUnauthorized = useCallback(() => {
@@ -81,6 +120,38 @@ export default function App() {
     restoreSession();
   }, []);
 
+  const loadHrMonitoringAndAudit = useCallback(async () => {
+    setMonitoringLoading(true);
+    setAuditLoading(true);
+    setMonitoringError("");
+    setAuditError("");
+
+    const [risksRes, alertsRes, auditRes] = await Promise.allSettled([
+      fetchRiskReport(),
+      fetchAlerts(),
+      fetchAuditLogs(20),
+    ]);
+
+    if (risksRes.status === "fulfilled") {
+      setRisks(risksRes.value);
+    } else {
+      setMonitoringError(risksRes.reason?.message || "Failed to load risk report.");
+    }
+
+    if (alertsRes.status === "fulfilled") {
+      setAlerts(alertsRes.value);
+    }
+
+    if (auditRes.status === "fulfilled") {
+      setAuditLogs(auditRes.value);
+    } else {
+      setAuditError(auditRes.reason?.message || "Failed to load audit log.");
+    }
+
+    setMonitoringLoading(false);
+    setAuditLoading(false);
+  }, []);
+
   const loadTasksForEmployee = useCallback(async (employee) => {
     setTasksLoading(true);
     setTasksError("");
@@ -102,43 +173,84 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
 
-    async function loadDashboardData() {
-      if (currentUser.role === "Employee") {
-        if (currentUser.employee_id) {
-          const selfEmployee = {
-            employee_id: currentUser.employee_id,
-            employee_name: currentUser.name,
-            department: "Assigned Profile",
-            job_role: "Employee",
-          };
-          setSelectedEmployee(selfEmployee);
-          await loadTasksForEmployee(selfEmployee);
-        } else {
-          setTasksError("No employee profile is linked to this account.");
+    async function loadRoleDashboard() {
+      if (currentUser.role === "HR") {
+        setIsLoading(true);
+        setLoadError("");
+        try {
+          const data = await fetchEmployees();
+          setEmployees(data);
+        } catch (error) {
+          setEmployees([]);
+          setLoadError(
+            error.status === 403
+              ? "Not allowed"
+              : error.message || "Could not connect to the backend API."
+          );
+        } finally {
+          setIsLoading(false);
+        }
+        await loadHrMonitoringAndAudit();
+        return;
+      }
+
+      if (currentUser.role === "IT" || currentUser.role === "Manager") {
+        setDeptTasksLoading(true);
+        setDeptTasksError("");
+        try {
+          const deptFilter = currentUser.role === "IT" ? "IT" : undefined;
+          const data = await fetchDepartmentTasks(deptFilter);
+          setDeptTasks(data);
+        } catch (error) {
+          setDeptTasks([]);
+          setDeptTasksError(
+            error.status === 403
+              ? "Not allowed"
+              : error.message || "Failed to load department tasks."
+          );
+        } finally {
+          setDeptTasksLoading(false);
         }
         return;
       }
 
-      setIsLoading(true);
-      setLoadError("");
-      try {
-        const data = await fetchEmployees();
-        setEmployees(data);
-      } catch (error) {
-        setEmployees([]);
-        setLoadError(
-          error.status === 403
-            ? "Not allowed"
-            : error.message ||
-                "Could not connect to the backend API. Make sure FastAPI is running."
-        );
-      } finally {
-        setIsLoading(false);
+      if (currentUser.role === "Employee") {
+        if (!currentUser.employee_id) {
+          setTasksError("No employee profile is linked to this account.");
+          return;
+        }
+        const selfEmployee = {
+          employee_id: currentUser.employee_id,
+          employee_name: currentUser.name,
+          department: "My Onboarding",
+          job_role: "Employee",
+        };
+        setSelectedEmployee(selfEmployee);
+        setTasksLoading(true);
+        setTasksError("");
+        try {
+          const [taskList, progressData] = await Promise.all([
+            fetchEmployeeTasks(currentUser.employee_id),
+            fetchEmployeeProgress(currentUser.employee_id),
+          ]);
+          setTasks(taskList);
+          setProgress(progressData);
+        } catch (error) {
+          setTasks([]);
+          setProgress(null);
+          setTasksError(
+            error.status === 403
+              ? "Not allowed"
+              : error.message || "Failed to load onboarding checklist."
+          );
+        } finally {
+          setTasksLoading(false);
+        }
       }
     }
 
-    loadDashboardData();
-  }, [currentUser, loadTasksForEmployee]);
+    loadRoleDashboard();
+  }, [currentUser, loadHrMonitoringAndAudit]);
 
   async function handleLogin(email, password) {
     const data = await loginUser(email, password);
@@ -164,6 +276,7 @@ export default function App() {
     const created = await createEmployee(newEmployee);
     setEmployees((prev) => [created, ...prev]);
     setLoadError("");
+    await loadHrMonitoringAndAudit();
     return created;
   }
 
@@ -183,6 +296,7 @@ export default function App() {
       const result = await generateEmployeeTasks(employee.employee_id);
       setTasks(result.tasks);
       setTaskNotice({ type: "success", text: result.message });
+      await loadHrMonitoringAndAudit();
     } catch (error) {
       if (error.status === 409) {
         setTaskNotice({ type: "warning", text: error.message });
@@ -199,7 +313,7 @@ export default function App() {
     }
   }
 
-  async function handleMarkCompleted(taskId) {
+  async function handleHrMarkCompleted(taskId) {
     setUpdatingTaskId(taskId);
     setTasksError("");
 
@@ -212,6 +326,7 @@ export default function App() {
         type: "success",
         text: `Marked "${updated.task_title}" as Completed.`,
       });
+      await loadHrMonitoringAndAudit();
     } catch (error) {
       setTasksError(
         error.status === 403
@@ -220,6 +335,61 @@ export default function App() {
       );
     } finally {
       setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleDeptMarkCompleted(taskId) {
+    setUpdatingTaskId(taskId);
+    setDeptTasksError("");
+    setDeptNotice(null);
+
+    try {
+      const updated = await updateTaskStatus(taskId, "Completed");
+      setDeptTasks((prev) =>
+        prev.map((task) =>
+          task.task_id === updated.task_id
+            ? { ...task, status: updated.status }
+            : task
+        )
+      );
+      setDeptNotice({
+        type: "success",
+        text: `Marked "${updated.task_title}" as Completed.`,
+      });
+    } catch (error) {
+      setDeptTasksError(
+        error.status === 403
+          ? "Not allowed"
+          : error.message || "Failed to update task status."
+      );
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleRunMonitoringCheck() {
+    setIsRunningCheck(true);
+    setMonitoringError("");
+    setCheckNotice("");
+
+    try {
+      const res = await runMonitoringCheck();
+      setRisks(res.risks);
+      const updatedAlerts = await fetchAlerts();
+      setAlerts(updatedAlerts);
+      setCheckNotice(
+        res.new_alerts_created > 0
+          ? `Monitoring check complete: ${res.new_alerts_created} new High-risk alert(s) created.`
+          : "Monitoring check complete: no new High-risk alerts needed today."
+      );
+    } catch (error) {
+      setMonitoringError(
+        error.status === 403
+          ? "Not allowed"
+          : error.message || "Failed to run monitoring check."
+      );
+    } finally {
+      setIsRunningCheck(false);
     }
   }
 
@@ -239,9 +409,8 @@ export default function App() {
     return <LoginPage onLogin={handleLogin} sessionMessage={sessionMessage} />;
   }
 
-  const isHR = currentUser.role === "HR";
-  const isEmployee = currentUser.role === "Employee";
   const departmentCount = new Set(employees.map((emp) => emp.department)).size;
+  const highRiskCount = risks.filter((r) => r.risk === "High").length;
 
   return (
     <div className="app-shell">
@@ -269,9 +438,9 @@ export default function App() {
       </header>
 
       <main className="dashboard-container">
-        {!isEmployee && (
+        {currentUser.role === "HR" && (
           <>
-            <section className="stats-grid" aria-label="Onboarding summary">
+            <section className="stats-grid" aria-label="HR summary">
               <div className="stat-card">
                 <span className="stat-label">Total Registered Employees</span>
                 <strong className="stat-value">{employees.length}</strong>
@@ -281,40 +450,93 @@ export default function App() {
                 <strong className="stat-value">{departmentCount}</strong>
               </div>
               <div className="stat-card">
-                <span className="stat-label">Selected Employee Tasks</span>
-                <strong className="stat-value">
-                  {selectedEmployee ? tasks.length : "—"}
-                </strong>
+                <span className="stat-label">High-Risk Employees</span>
+                <strong className="stat-value">{highRiskCount}</strong>
               </div>
             </section>
 
-            <section
-              className={isHR ? "workspace-grid" : "workspace-grid-single"}
-            >
-              {isHR && <EmployeeForm onCreateEmployee={handleCreateEmployee} />}
+            <section className="workspace-grid">
+              <EmployeeForm onCreateEmployee={handleCreateEmployee} />
               <EmployeeTable
                 employees={employees}
                 isLoading={isLoading}
                 error={loadError}
                 selectedEmployeeId={selectedEmployee?.employee_id || ""}
                 generatingEmployeeId={generatingEmployeeId}
-                canGenerateTasks={isHR}
+                canGenerateTasks={true}
                 onSelectEmployee={handleSelectEmployee}
                 onGenerateTasks={handleGenerateTasks}
               />
             </section>
+
+            <OnboardingTasksSection
+              selectedEmployee={selectedEmployee}
+              tasks={tasks}
+              allowEdit={true}
+              isLoading={tasksLoading}
+              error={tasksError}
+              notice={taskNotice}
+              updatingTaskId={updatingTaskId}
+              onMarkCompleted={handleHrMarkCompleted}
+            />
+
+            <AtRiskPanel
+              risks={risks}
+              alerts={alerts}
+              isLoading={monitoringLoading}
+              isRunningCheck={isRunningCheck}
+              error={monitoringError}
+              checkNotice={checkNotice}
+              onRunCheck={handleRunMonitoringCheck}
+            />
+
+            <AuditLogPanel
+              logs={auditLogs}
+              isLoading={auditLoading}
+              error={auditError}
+            />
           </>
         )}
 
-        <OnboardingTasksSection
-          selectedEmployee={selectedEmployee}
-          tasks={tasks}
-          isLoading={tasksLoading}
-          error={tasksError}
-          notice={taskNotice}
-          updatingTaskId={updatingTaskId}
-          onMarkCompleted={handleMarkCompleted}
-        />
+        {currentUser.role === "IT" && (
+          <DepartmentTasksPanel
+            title="IT Department Onboarding Tasks"
+            subtitle="Onboarding tasks assigned to IT across all employees."
+            tasks={deptTasks}
+            isLoading={deptTasksLoading}
+            error={deptTasksError}
+            notice={deptNotice}
+            updatingTaskId={updatingTaskId}
+            onMarkCompleted={handleDeptMarkCompleted}
+          />
+        )}
+
+        {currentUser.role === "Manager" && (
+          <DepartmentTasksPanel
+            title="Engineering, Product & Design Tasks"
+            subtitle="Onboarding tasks assigned to Engineering, Product, and Design across all employees."
+            tasks={deptTasks}
+            isLoading={deptTasksLoading}
+            error={deptTasksError}
+            notice={deptNotice}
+            updatingTaskId={updatingTaskId}
+            onMarkCompleted={handleDeptMarkCompleted}
+          />
+        )}
+
+        {currentUser.role === "Employee" && (
+          <OnboardingTasksSection
+            selectedEmployee={selectedEmployee}
+            tasks={tasks}
+            progress={progress}
+            allowEdit={false}
+            isLoading={tasksLoading}
+            error={tasksError}
+            notice={taskNotice}
+            updatingTaskId={updatingTaskId}
+            onMarkCompleted={handleHrMarkCompleted}
+          />
+        )}
       </main>
     </div>
   );

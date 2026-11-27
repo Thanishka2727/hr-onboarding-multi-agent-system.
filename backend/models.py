@@ -114,3 +114,70 @@ class UserResponse(BaseModel):
     email: str
     role: UserRole
     employee_id: str | None = None
+
+
+class AuditLogResponse(BaseModel):
+    """Audit log entry returned by GET /api/audit."""
+
+    id: int
+    user_id: int | None = None
+    user_email: str | None = None
+    action: str
+    entity: str
+    entity_id: str | None = None
+    details: str | None = None
+    timestamp: str
+
+
+class PendingTaskSummary(BaseModel):
+    """Pending task title and responsible department in a risk report item."""
+
+    task_title: str
+    assigned_department: str
+
+
+class RiskReportItem(BaseModel):
+    """Risk summary for an employee with pending onboarding tasks."""
+
+    employee_id: str
+    employee_name: str
+    department: str
+    joining_date: str
+    pending_count: int
+    days_left: int
+    risk: str
+    pending_tasks: list[PendingTaskSummary]
+
+
+class AlertResponse(BaseModel):
+    """High-risk onboarding alert stored in SQLite."""
+
+    id: int
+    employee_id: str
+    risk: str
+    message: str
+    created_at: str
+
+
+class MonitoringRunResponse(BaseModel):
+    """Response returned by POST /api/monitoring/run."""
+
+    new_alerts_created: int
+    alerts: list[AlertResponse]
+    risks: list[RiskReportItem]
+
+
+class EmployeeProgressResponse(BaseModel):
+    """Onboarding completion progress for a single employee."""
+
+    employee_id: str
+    total: int
+    completed: int
+    pending: int
+    percent: float
+
+
+class DepartmentTaskResponse(OnboardingTaskResponse):
+    """Task record enriched with employee_name for department task dashboards."""
+
+    employee_name: str
