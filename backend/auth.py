@@ -14,6 +14,7 @@ from database import get_connection
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-hr-onboarding-secret-key")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
+VALID_ROLES = {"HR", "IT", "Manager", "Finance", "Employee"}
 
 _pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -85,7 +86,7 @@ def get_current_user(
             (email,),
         ).fetchone()
 
-    if row is None:
+    if row is None or row["role"] not in VALID_ROLES:
         raise _unauthorized_exception()
 
     return dict(row)

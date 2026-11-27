@@ -4,5 +4,6 @@ pydantic==2.10.4
 passlib[bcrypt]
 python-jose[cryptography]
 apscheduler
+python-multipart
 pytest
 httpx

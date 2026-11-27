@@ -30,7 +30,7 @@ function extractErrorMessage(data, fallback) {
   return fallback;
 }
 
-export async function requestJson(
+async function sendAuthenticatedRequest(
   path,
   options = {},
   fallbackError = "Request failed."
@@ -45,9 +45,9 @@ export async function requestJson(
     ...options,
     headers,
   });
-  const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    const data = await response.json().catch(() => null);
     if (response.status === 401 && path !== "/api/auth/login") {
       clearStoredToken();
       if (unauthorizedHandler) {
@@ -64,5 +64,19 @@ export async function requestJson(
     throw error;
   }
 
-  return data;
+  return response;
+}
+
+export async function requestJson(
+  path,
+  options = {},
+  fallbackError = "Request failed."
+) {
+  const response = await sendAuthenticatedRequest(path, options, fallbackError);
+  return response.json().catch(() => null);
+}
+
+export async function fetchBlob(path, fallbackError = "Failed to load file.") {
+  const response = await sendAuthenticatedRequest(path, {}, fallbackError);
+  return response.blob();
 }

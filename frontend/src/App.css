@@ -463,6 +463,17 @@
   color: #15803d;
 }
 
+.waiting-label {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #64748b;
+  background-color: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
 .topbar-user-actions {
   display: flex;
   align-items: center;
@@ -636,6 +647,90 @@
   height: 100%;
   background-color: #16a34a;
   transition: width 0.25s ease;
+}
+
+.doc-count-text {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.doc-status-pill {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.doc-missing {
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.doc-uploaded {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.doc-approved {
+  background-color: #dcfce7;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.doc-rejected {
+  background-color: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.rejection-comment {
+  color: #b91c1c;
+  font-weight: 500;
+}
+
+.file-upload-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-reject {
+  background-color: #dc2626;
+  color: #ffffff;
+  border: 1px solid #dc2626;
+}
+
+.btn-reject:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.doc-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reject-comment-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  min-width: 220px;
+}
+
+.reject-comment-box input {
+  padding: 7px 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  font-family: inherit;
 }
 
 @media (max-width: 960px) {

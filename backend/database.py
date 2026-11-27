@@ -32,10 +32,23 @@ def init_db() -> None:
                 department TEXT NOT NULL,
                 job_role TEXT NOT NULL,
                 joining_date TEXT NOT NULL,
+                employee_type TEXT NOT NULL DEFAULT 'Fresher'
+                    CHECK (employee_type IN ('Fresher', 'Experienced')),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
             """
         )
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(employees)").fetchall()
+        }
+        if "employee_type" not in existing_cols:
+            conn.execute(
+                """
+                ALTER TABLE employees
+                ADD COLUMN employee_type TEXT NOT NULL DEFAULT 'Fresher'
+                """
+            )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS onboarding_tasks (
@@ -58,7 +71,7 @@ def init_db() -> None:
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('HR', 'IT', 'Manager', 'Employee')),
+                role TEXT NOT NULL CHECK (role IN ('HR', 'IT', 'Manager', 'Finance', 'Employee')),
                 employee_id TEXT NULL,
                 FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE SET NULL
             )
@@ -87,6 +100,25 @@ def init_db() -> None:
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id TEXT NOT NULL,
+                document_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                original_filename TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Uploaded'
+                    CHECK (status IN ('Uploaded', 'Approved', 'Rejected')),
+                review_comment TEXT,
+                uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reviewed_by TEXT,
+                reviewed_at TEXT,
+                FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
+                UNIQUE (employee_id, document_type)
             )
             """
         )

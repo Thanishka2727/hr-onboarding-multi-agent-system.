@@ -96,6 +96,7 @@ export default function LoginPage({ onLogin, sessionMessage }) {
               <li><code>hr@test.com</code> — HR</li>
               <li><code>manager@test.com</code> — Manager</li>
               <li><code>it@test.com</code> — IT</li>
+              <li><code>finance@test.com</code> — Finance</li>
               <li><code>employee@test.com</code> — Employee (EMP-2001)</li>
             </ul>
           </div>

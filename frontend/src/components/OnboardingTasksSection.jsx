@@ -3,6 +3,7 @@ function TaskTable({
   tasks,
   emptyText,
   allowEdit,
+  editableDepartment,
   updatingTaskId,
   onMarkCompleted,
 }) {
@@ -33,6 +34,9 @@ function TaskTable({
               {tasks.map((task) => {
                 const isPending = task.status === "Pending";
                 const isUpdating = updatingTaskId === task.task_id;
+                const canUpdateTask =
+                  !editableDepartment ||
+                  task.assigned_department === editableDepartment;
 
                 return (
                   <tr key={task.task_id}>
@@ -57,14 +61,20 @@ function TaskTable({
                     {allowEdit && (
                       <td>
                         {isPending ? (
-                          <button
-                            type="button"
-                            className="btn-complete btn-sm"
-                            disabled={isUpdating}
-                            onClick={() => onMarkCompleted(task.task_id)}
-                          >
-                            {isUpdating ? "Updating..." : "Mark as Completed"}
-                          </button>
+                          canUpdateTask ? (
+                            <button
+                              type="button"
+                              className="btn-complete btn-sm"
+                              disabled={isUpdating}
+                              onClick={() => onMarkCompleted(task.task_id)}
+                            >
+                              {isUpdating ? "Updating..." : "Mark as Completed"}
+                            </button>
+                          ) : (
+                            <span className="waiting-label">
+                              Waiting on {task.assigned_department}
+                            </span>
+                          )
                         ) : (
                           <span className="completed-note">Done</span>
                         )}
@@ -86,6 +96,7 @@ export default function OnboardingTasksSection({
   tasks,
   progress = null,
   allowEdit = true,
+  editableDepartment = null,
   isLoading,
   error,
   notice,
@@ -180,6 +191,7 @@ export default function OnboardingTasksSection({
             tasks={pendingTasks}
             emptyText="All onboarding tasks have been completed."
             allowEdit={allowEdit}
+            editableDepartment={editableDepartment}
             updatingTaskId={updatingTaskId}
             onMarkCompleted={onMarkCompleted}
           />
@@ -188,6 +200,7 @@ export default function OnboardingTasksSection({
             tasks={completedTasks}
             emptyText="No tasks completed yet."
             allowEdit={allowEdit}
+            editableDepartment={editableDepartment}
             updatingTaskId={updatingTaskId}
             onMarkCompleted={onMarkCompleted}
           />

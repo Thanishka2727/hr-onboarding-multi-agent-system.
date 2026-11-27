@@ -15,6 +15,7 @@ DEFAULT_USERS = [
     ("HR Admin", "hr@test.com", "test123", "HR", None),
     ("IT Specialist", "it@test.com", "test123", "IT", None),
     ("Engineering Manager", "manager@test.com", "test123", "Manager", None),
+    ("Finance Officer", "finance@test.com", "test123", "Finance", None),
     ("Aarav Sharma", "employee@test.com", "test123", "Employee", "EMP-2001"),
 ]
 

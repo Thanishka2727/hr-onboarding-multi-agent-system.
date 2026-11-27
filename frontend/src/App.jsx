@@ -6,6 +6,12 @@ import {
   setStoredToken,
   setUnauthorizedHandler,
 } from "./api/client";
+import {
+  fetchEmployeeDocuments,
+  openDocumentFile,
+  reviewEmployeeDocument,
+  uploadEmployeeDocument,
+} from "./api/documents";
 import { createEmployee, fetchEmployees } from "./api/employees";
 import {
   fetchAlerts,
@@ -23,6 +29,7 @@ import {
 import AtRiskPanel from "./components/AtRiskPanel";
 import AuditLogPanel from "./components/AuditLogPanel";
 import DepartmentTasksPanel from "./components/DepartmentTasksPanel";
+import DocumentsPanel from "./components/DocumentsPanel";
 import EmployeeForm from "./components/EmployeeForm";
 import EmployeeTable from "./components/EmployeeTable";
 import LoginPage from "./components/LoginPage";
@@ -47,6 +54,15 @@ export default function App() {
   const [generatingEmployeeId, setGeneratingEmployeeId] = useState("");
   const [updatingTaskId, setUpdatingTaskId] = useState(null);
 
+  // Documents state (used by Employee "My Documents" and HR "Employee Documents")
+  const [documentsEmployee, setDocumentsEmployee] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsError, setDocumentsError] = useState("");
+  const [documentsNotice, setDocumentsNotice] = useState(null);
+  const [uploadingDocType, setUploadingDocType] = useState("");
+  const [reviewingDocId, setReviewingDocId] = useState(null);
+
   // HR monitoring & audit log state
   const [risks, setRisks] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -58,7 +74,7 @@ export default function App() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState("");
 
-  // IT / Manager department task queue state
+  // IT / Finance / Manager department task queue state
   const [deptTasks, setDeptTasks] = useState([]);
   const [deptTasksLoading, setDeptTasksLoading] = useState(false);
   const [deptTasksError, setDeptTasksError] = useState("");
@@ -74,6 +90,12 @@ export default function App() {
     setTaskNotice(null);
     setGeneratingEmployeeId("");
     setUpdatingTaskId(null);
+    setDocumentsEmployee(null);
+    setDocuments([]);
+    setDocumentsError("");
+    setDocumentsNotice(null);
+    setUploadingDocType("");
+    setReviewingDocId(null);
     setRisks([]);
     setAlerts([]);
     setMonitoringError("");
@@ -118,6 +140,12 @@ export default function App() {
     }
 
     restoreSession();
+  }, []);
+
+  const refreshEmployeesList = useCallback(async () => {
+    const data = await fetchEmployees();
+    setEmployees(data);
+    return data;
   }, []);
 
   const loadHrMonitoringAndAudit = useCallback(async () => {
@@ -170,6 +198,24 @@ export default function App() {
     }
   }, []);
 
+  const loadDocumentsForEmployee = useCallback(async (employee) => {
+    setDocumentsLoading(true);
+    setDocumentsError("");
+    try {
+      const data = await fetchEmployeeDocuments(employee.employee_id);
+      setDocuments(data);
+    } catch (error) {
+      setDocuments([]);
+      setDocumentsError(
+        error.status === 403
+          ? "Not allowed"
+          : error.message || "Failed to load documents."
+      );
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!currentUser) return;
 
@@ -178,8 +224,7 @@ export default function App() {
         setIsLoading(true);
         setLoadError("");
         try {
-          const data = await fetchEmployees();
-          setEmployees(data);
+          await refreshEmployeesList();
         } catch (error) {
           setEmployees([]);
           setLoadError(
@@ -194,11 +239,18 @@ export default function App() {
         return;
       }
 
-      if (currentUser.role === "IT" || currentUser.role === "Manager") {
+      if (
+        currentUser.role === "IT" ||
+        currentUser.role === "Finance" ||
+        currentUser.role === "Manager"
+      ) {
         setDeptTasksLoading(true);
         setDeptTasksError("");
         try {
-          const deptFilter = currentUser.role === "IT" ? "IT" : undefined;
+          const deptFilter =
+            currentUser.role === "IT" || currentUser.role === "Finance"
+              ? currentUser.role
+              : undefined;
           const data = await fetchDepartmentTasks(deptFilter);
           setDeptTasks(data);
         } catch (error) {
@@ -226,31 +278,35 @@ export default function App() {
           job_role: "Employee",
         };
         setSelectedEmployee(selfEmployee);
+        setDocumentsEmployee(selfEmployee);
         setTasksLoading(true);
+        setDocumentsLoading(true);
         setTasksError("");
+        setDocumentsError("");
         try {
-          const [taskList, progressData] = await Promise.all([
+          const [taskList, progressData, docList] = await Promise.all([
             fetchEmployeeTasks(currentUser.employee_id),
             fetchEmployeeProgress(currentUser.employee_id),
+            fetchEmployeeDocuments(currentUser.employee_id),
           ]);
           setTasks(taskList);
           setProgress(progressData);
+          setDocuments(docList);
         } catch (error) {
-          setTasks([]);
-          setProgress(null);
           setTasksError(
             error.status === 403
               ? "Not allowed"
-              : error.message || "Failed to load onboarding checklist."
+              : error.message || "Failed to load onboarding data."
           );
         } finally {
           setTasksLoading(false);
+          setDocumentsLoading(false);
         }
       }
     }
 
     loadRoleDashboard();
-  }, [currentUser, loadHrMonitoringAndAudit]);
+  }, [currentUser, loadHrMonitoringAndAudit, refreshEmployeesList]);
 
   async function handleLogin(email, password) {
     const data = await loginUser(email, password);
@@ -284,6 +340,12 @@ export default function App() {
     setSelectedEmployee(employee);
     setTaskNotice(null);
     await loadTasksForEmployee(employee);
+  }
+
+  async function handleSelectDocuments(employee) {
+    setDocumentsEmployee(employee);
+    setDocumentsNotice(null);
+    await loadDocumentsForEmployee(employee);
   }
 
   async function handleGenerateTasks(employee) {
@@ -364,6 +426,77 @@ export default function App() {
       );
     } finally {
       setUpdatingTaskId(null);
+    }
+  }
+
+  async function handleUploadDocument(documentType, file) {
+    if (!documentsEmployee) return;
+    setUploadingDocType(documentType);
+    setDocumentsError("");
+    setDocumentsNotice(null);
+
+    try {
+      const updatedDoc = await uploadEmployeeDocument(
+        documentsEmployee.employee_id,
+        documentType,
+        file
+      );
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.document_type === updatedDoc.document_type ? updatedDoc : d
+        )
+      );
+      setDocumentsNotice({
+        type: "success",
+        text: `Uploaded ${updatedDoc.document_type} (${updatedDoc.original_filename}).`,
+      });
+    } catch (error) {
+      setDocumentsError(error.message || "Failed to upload document.");
+    } finally {
+      setUploadingDocType("");
+    }
+  }
+
+  async function handleReviewDocument(documentId, status, comment) {
+    setReviewingDocId(documentId);
+    setDocumentsError("");
+    setDocumentsNotice(null);
+
+    try {
+      const updatedDoc = await reviewEmployeeDocument(
+        documentId,
+        status,
+        comment
+      );
+      setDocuments((prev) =>
+        prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d))
+      );
+      setDocumentsNotice({
+        type: "success",
+        text: `${updatedDoc.document_type} marked as ${updatedDoc.status}.`,
+      });
+      await Promise.all([refreshEmployeesList(), loadHrMonitoringAndAudit()]);
+    } catch (error) {
+      setDocumentsError(
+        error.status === 403
+          ? "Not allowed"
+          : error.message || "Failed to review document."
+      );
+    } finally {
+      setReviewingDocId(null);
+    }
+  }
+
+  async function handleViewDocumentFile(documentId) {
+    setDocumentsError("");
+    try {
+      await openDocumentFile(documentId);
+    } catch (error) {
+      setDocumentsError(
+        error.status === 403
+          ? "Not allowed"
+          : error.message || "Failed to open document."
+      );
     }
   }
 
@@ -465,14 +598,30 @@ export default function App() {
                 generatingEmployeeId={generatingEmployeeId}
                 canGenerateTasks={true}
                 onSelectEmployee={handleSelectEmployee}
+                onSelectDocuments={handleSelectDocuments}
                 onGenerateTasks={handleGenerateTasks}
               />
             </section>
+
+            <DocumentsPanel
+              mode="hr"
+              employee={documentsEmployee}
+              documents={documents}
+              isLoading={documentsLoading}
+              error={documentsError}
+              notice={documentsNotice}
+              uploadingDocType={uploadingDocType}
+              reviewingDocId={reviewingDocId}
+              onUploadDocument={handleUploadDocument}
+              onReviewDocument={handleReviewDocument}
+              onViewFile={handleViewDocumentFile}
+            />
 
             <OnboardingTasksSection
               selectedEmployee={selectedEmployee}
               tasks={tasks}
               allowEdit={true}
+              editableDepartment="HR"
               isLoading={tasksLoading}
               error={tasksError}
               notice={taskNotice}
@@ -511,6 +660,19 @@ export default function App() {
           />
         )}
 
+        {currentUser.role === "Finance" && (
+          <DepartmentTasksPanel
+            title="Finance Department Onboarding Tasks"
+            subtitle="Onboarding tasks assigned to Finance across all employees."
+            tasks={deptTasks}
+            isLoading={deptTasksLoading}
+            error={deptTasksError}
+            notice={deptNotice}
+            updatingTaskId={updatingTaskId}
+            onMarkCompleted={handleDeptMarkCompleted}
+          />
+        )}
+
         {currentUser.role === "Manager" && (
           <DepartmentTasksPanel
             title="Engineering, Product & Design Tasks"
@@ -525,17 +687,33 @@ export default function App() {
         )}
 
         {currentUser.role === "Employee" && (
-          <OnboardingTasksSection
-            selectedEmployee={selectedEmployee}
-            tasks={tasks}
-            progress={progress}
-            allowEdit={false}
-            isLoading={tasksLoading}
-            error={tasksError}
-            notice={taskNotice}
-            updatingTaskId={updatingTaskId}
-            onMarkCompleted={handleHrMarkCompleted}
-          />
+          <>
+            <DocumentsPanel
+              mode="employee"
+              employee={documentsEmployee}
+              documents={documents}
+              isLoading={documentsLoading}
+              error={documentsError}
+              notice={documentsNotice}
+              uploadingDocType={uploadingDocType}
+              reviewingDocId={reviewingDocId}
+              onUploadDocument={handleUploadDocument}
+              onReviewDocument={handleReviewDocument}
+              onViewFile={handleViewDocumentFile}
+            />
+
+            <OnboardingTasksSection
+              selectedEmployee={selectedEmployee}
+              tasks={tasks}
+              progress={progress}
+              allowEdit={false}
+              isLoading={tasksLoading}
+              error={tasksError}
+              notice={taskNotice}
+              updatingTaskId={updatingTaskId}
+              onMarkCompleted={handleHrMarkCompleted}
+            />
+          </>
         )}
       </main>
     </div>

@@ -1,12 +1,15 @@
 """FastAPI application for the HR Onboarding Multi-Agent System prototype."""
 
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
 import sqlite3
+from uuid import uuid4
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from auth import (
     create_access_token,
@@ -15,10 +18,13 @@ from auth import (
     verify_password,
 )
 from database import get_connection, init_db, write_audit
+from document_rules import required_documents
 from models import (
     AlertResponse,
     AuditLogResponse,
     DepartmentTaskResponse,
+    DocumentItemResponse,
+    DocumentReviewRequest,
     EmployeeCreate,
     EmployeeProgressResponse,
     EmployeeResponse,
@@ -38,7 +44,17 @@ from monitoring import (
 )
 from task_generator import default_task_generator
 
-MANAGER_ALLOWED_TASK_DEPARTMENTS = ("Engineering", "Product", "Design")
+ROLE_ALLOWED_TASK_DEPARTMENTS = {
+    "HR": ("HR",),
+    "IT": ("IT",),
+    "Finance": ("Finance",),
+    "Manager": ("Engineering", "Product", "Design"),
+}
+
+UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
+MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+ALLOWED_DOCUMENT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg"}
+ALLOWED_DOCUMENT_CONTENT_TYPES = {"application/pdf", "image/png", "image/jpeg"}
 
 
 @asynccontextmanager
@@ -88,7 +104,15 @@ def _fetch_employee_or_404(conn: sqlite3.Connection, employee_id: str) -> sqlite
     normalized_id = employee_id.strip().upper()
     row = conn.execute(
         """
-        SELECT id, employee_name, employee_id, department, job_role, joining_date, created_at
+        SELECT
+            id,
+            employee_name,
+            employee_id,
+            department,
+            job_role,
+            joining_date,
+            employee_type,
+            created_at
         FROM employees
         WHERE employee_id = ?
         """,
@@ -100,6 +124,23 @@ def _fetch_employee_or_404(conn: sqlite3.Connection, employee_id: str) -> sqlite
             detail=f"Employee '{normalized_id}' was not found.",
         )
     return row
+
+
+def _build_employee_response(
+    row: sqlite3.Row, approved_counts: dict[str, int] | None = None
+) -> EmployeeResponse:
+    """Build EmployeeResponse with document approval summary counts."""
+    emp_dict = dict(row)
+    emp_type = emp_dict.get("employee_type") or "Fresher"
+    required_count = len(required_documents(emp_type))
+    approved_count = (
+        approved_counts.get(emp_dict["employee_id"], 0) if approved_counts else 0
+    )
+    return EmployeeResponse(
+        **emp_dict,
+        approved_documents_count=approved_count,
+        required_documents_count=required_count,
+    )
 
 
 def _fetch_tasks_for_employee(
@@ -140,6 +181,20 @@ def _authorize_employee_scope(current_user: dict, employee_id: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not allowed",
         )
+
+
+def _authorize_hr_or_owning_employee(current_user: dict, employee_id: str) -> None:
+    """Allow HR, or an Employee accessing their own employee_id."""
+    role = current_user["role"]
+    if role == "HR":
+        return
+    if role == "Employee":
+        if (current_user.get("employee_id") or "").upper() == employee_id.strip().upper():
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not allowed",
+    )
 
 
 @app.get("/api/health")
@@ -210,13 +265,32 @@ def get_employees(
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT id, employee_name, employee_id, department, job_role, joining_date, created_at
+            SELECT
+                id,
+                employee_name,
+                employee_id,
+                department,
+                job_role,
+                joining_date,
+                employee_type,
+                created_at
             FROM employees
             ORDER BY id DESC
             """
         ).fetchall()
+        doc_count_rows = conn.execute(
+            """
+            SELECT employee_id, COUNT(*) AS approved_count
+            FROM documents
+            WHERE status = 'Approved'
+            GROUP BY employee_id
+            """
+        ).fetchall()
 
-    return [EmployeeResponse(**dict(row)) for row in rows]
+    approved_counts = {
+        row["employee_id"]: row["approved_count"] for row in doc_count_rows
+    }
+    return [_build_employee_response(row, approved_counts) for row in rows]
 
 
 @app.post(
@@ -238,9 +312,10 @@ def create_employee(
                     employee_id,
                     department,
                     job_role,
-                    joining_date
+                    joining_date,
+                    employee_type
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.employee_name,
@@ -248,6 +323,7 @@ def create_employee(
                     payload.department,
                     payload.job_role,
                     payload.joining_date.isoformat(),
+                    payload.employee_type,
                 ),
             )
             write_audit(
@@ -256,7 +332,7 @@ def create_employee(
                 "EMPLOYEE_CREATED",
                 "employee",
                 payload.employee_id,
-                f"{payload.employee_name} ({payload.department} - {payload.job_role})",
+                f"{payload.employee_name} ({payload.department} - {payload.job_role}, {payload.employee_type})",
             )
             conn.commit()
         except sqlite3.IntegrityError:
@@ -267,14 +343,22 @@ def create_employee(
 
         created_row = conn.execute(
             """
-            SELECT id, employee_name, employee_id, department, job_role, joining_date, created_at
+            SELECT
+                id,
+                employee_name,
+                employee_id,
+                department,
+                job_role,
+                joining_date,
+                employee_type,
+                created_at
             FROM employees
             WHERE id = ?
             """,
             (cursor.lastrowid,),
         ).fetchone()
 
-    return EmployeeResponse(**dict(created_row))
+    return _build_employee_response(created_row)
 
 
 @app.post(
@@ -414,28 +498,30 @@ def get_tasks_by_department(
     department: str | None = Query(default=None),
     current_user: dict = Depends(get_current_user),
 ) -> list[DepartmentTaskResponse]:
-    """Retrieve tasks filtered by assigned department for HR, IT, or Manager."""
+    """Retrieve tasks filtered by assigned department for HR, IT, Finance, or Manager."""
     role = current_user["role"]
 
     if role == "HR":
         filter_departments = [department] if department else None
-    elif role == "IT":
-        if department != "IT":
+    elif role in ("IT", "Finance"):
+        expected_dept = ROLE_ALLOWED_TASK_DEPARTMENTS[role][0]
+        if department != expected_dept:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not allowed",
             )
-        filter_departments = ["IT"]
+        filter_departments = [expected_dept]
     elif role == "Manager":
+        allowed = ROLE_ALLOWED_TASK_DEPARTMENTS["Manager"]
         if department is not None:
-            if department not in MANAGER_ALLOWED_TASK_DEPARTMENTS:
+            if department not in allowed:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Not allowed",
                 )
             filter_departments = [department]
         else:
-            filter_departments = list(MANAGER_ALLOWED_TASK_DEPARTMENTS)
+            filter_departments = list(allowed)
     else:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -478,7 +564,7 @@ def update_task_status(
 ) -> OnboardingTaskResponse:
     """Update task status with department-scoped RBAC rules and audit logging."""
     role = current_user["role"]
-    if role == "Employee" or role not in ("HR", "IT", "Manager"):
+    if role not in ROLE_ALLOWED_TASK_DEPARTMENTS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not allowed",
@@ -496,15 +582,15 @@ def update_task_status(
             )
 
         assigned_dept = existing["assigned_department"]
-        if role == "IT" and assigned_dept != "IT":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not allowed",
+        if assigned_dept not in ROLE_ALLOWED_TASK_DEPARTMENTS[role]:
+            detail = (
+                "HR can view this task but only the assigned department can update it."
+                if role == "HR"
+                else "Not allowed"
             )
-        if role == "Manager" and assigned_dept not in MANAGER_ALLOWED_TASK_DEPARTMENTS:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not allowed",
+                detail=detail,
             )
 
         old_status = existing["status"]
@@ -603,3 +689,300 @@ def get_alerts(
         ).fetchall()
 
     return [AlertResponse(**dict(row)) for row in rows]
+
+
+@app.get(
+    "/api/employees/{employee_id}/documents",
+    response_model=list[DocumentItemResponse],
+)
+def get_employee_documents(
+    employee_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> list[DocumentItemResponse]:
+    """Return required documents and their current upload/review status."""
+    _authorize_hr_or_owning_employee(current_user, employee_id)
+
+    with get_connection() as conn:
+        employee = _fetch_employee_or_404(conn, employee_id)
+        canonical_id = employee["employee_id"]
+        required_list = required_documents(employee["employee_type"])
+
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                employee_id,
+                document_type,
+                original_filename,
+                status,
+                review_comment,
+                uploaded_at,
+                reviewed_by,
+                reviewed_at
+            FROM documents
+            WHERE employee_id = ?
+            """,
+            (canonical_id,),
+        ).fetchall()
+
+    by_type = {row["document_type"]: dict(row) for row in rows}
+    result: list[DocumentItemResponse] = []
+    for doc_type in required_list:
+        existing = by_type.get(doc_type)
+        if existing:
+            result.append(DocumentItemResponse(**existing))
+        else:
+            result.append(
+                DocumentItemResponse(
+                    employee_id=canonical_id,
+                    document_type=doc_type,
+                    status="Missing",
+                )
+            )
+    return result
+
+
+@app.post(
+    "/api/employees/{employee_id}/documents",
+    response_model=DocumentItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_employee_document(
+    employee_id: str,
+    document_type: str = Form(...),
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+) -> DocumentItemResponse:
+    """Upload or re-upload a required onboarding document (PDF, PNG, JPG <= 5 MB)."""
+    _authorize_hr_or_owning_employee(current_user, employee_id)
+
+    doc_type = document_type.strip()
+    raw_filename = Path(file.filename or "").name
+    ext = Path(raw_filename).suffix.lower()
+    content_type = (file.content_type or "").lower()
+
+    if (
+        ext not in ALLOWED_DOCUMENT_EXTENSIONS
+        or (content_type and content_type not in ALLOWED_DOCUMENT_CONTENT_TYPES)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file type. Only PDF, PNG, and JPG files are allowed.",
+        )
+
+    file_bytes = await file.read()
+    if len(file_bytes) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty.",
+        )
+    if len(file_bytes) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File size exceeds the 5 MB limit.",
+        )
+
+    with get_connection() as conn:
+        employee = _fetch_employee_or_404(conn, employee_id)
+        canonical_id = employee["employee_id"]
+        allowed_types = required_documents(employee["employee_type"])
+        if doc_type not in allowed_types:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Document type '{doc_type}' is not required for {employee['employee_type']} employees.",
+            )
+
+        existing = conn.execute(
+            """
+            SELECT id, file_path
+            FROM documents
+            WHERE employee_id = ? AND document_type = ?
+            """,
+            (canonical_id, doc_type),
+        ).fetchone()
+
+        emp_upload_dir = UPLOADS_DIR / canonical_id
+        emp_upload_dir.mkdir(parents=True, exist_ok=True)
+        safe_filename = f"{uuid4().hex}{ext}"
+        stored_path = emp_upload_dir / safe_filename
+        stored_path.write_bytes(file_bytes)
+
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+        if existing is not None:
+            old_path = Path(existing["file_path"])
+            if old_path.exists():
+                old_path.unlink()
+
+            conn.execute(
+                """
+                UPDATE documents
+                SET
+                    file_path = ?,
+                    original_filename = ?,
+                    status = 'Uploaded',
+                    review_comment = NULL,
+                    uploaded_at = ?,
+                    reviewed_by = NULL,
+                    reviewed_at = NULL
+                WHERE id = ?
+                """,
+                (str(stored_path), raw_filename or safe_filename, now_str, existing["id"]),
+            )
+            doc_id = existing["id"]
+        else:
+            cursor = conn.execute(
+                """
+                INSERT INTO documents (
+                    employee_id,
+                    document_type,
+                    file_path,
+                    original_filename,
+                    status,
+                    uploaded_at
+                )
+                VALUES (?, ?, ?, ?, 'Uploaded', ?)
+                """,
+                (canonical_id, doc_type, str(stored_path), raw_filename or safe_filename, now_str),
+            )
+            doc_id = cursor.lastrowid
+
+        write_audit(
+            conn,
+            current_user,
+            "DOCUMENT_UPLOADED",
+            "document",
+            doc_id,
+            f"{canonical_id}: {doc_type}",
+        )
+        conn.commit()
+
+        saved_row = conn.execute(
+            """
+            SELECT
+                id,
+                employee_id,
+                document_type,
+                original_filename,
+                status,
+                review_comment,
+                uploaded_at,
+                reviewed_by,
+                reviewed_at
+            FROM documents
+            WHERE id = ?
+            """,
+            (doc_id,),
+        ).fetchone()
+
+    return DocumentItemResponse(**dict(saved_row))
+
+
+@app.patch("/api/documents/{document_id}/review", response_model=DocumentItemResponse)
+def review_document(
+    document_id: int,
+    payload: DocumentReviewRequest,
+    current_user: dict = Depends(require_roles("HR")),
+) -> DocumentItemResponse:
+    """Approve or reject an uploaded document (HR only)."""
+    with get_connection() as conn:
+        existing = conn.execute(
+            """
+            SELECT id, employee_id, document_type
+            FROM documents
+            WHERE id = ?
+            """,
+            (document_id,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document '{document_id}' was not found.",
+            )
+
+        reviewed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            """
+            UPDATE documents
+            SET
+                status = ?,
+                review_comment = ?,
+                reviewed_by = ?,
+                reviewed_at = ?
+            WHERE id = ?
+            """,
+            (
+                payload.status,
+                payload.comment,
+                current_user["email"],
+                reviewed_at,
+                document_id,
+            ),
+        )
+        write_audit(
+            conn,
+            current_user,
+            "DOCUMENT_REVIEWED",
+            "document",
+            document_id,
+            f"{existing['employee_id']} {existing['document_type']}: {payload.status}",
+        )
+        conn.commit()
+
+        updated_row = conn.execute(
+            """
+            SELECT
+                id,
+                employee_id,
+                document_type,
+                original_filename,
+                status,
+                review_comment,
+                uploaded_at,
+                reviewed_by,
+                reviewed_at
+            FROM documents
+            WHERE id = ?
+            """,
+            (document_id,),
+        ).fetchone()
+
+    return DocumentItemResponse(**dict(updated_row))
+
+
+@app.get("/api/documents/{document_id}/file")
+def download_document_file(
+    document_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    """Download/view an uploaded document file (HR or owning Employee)."""
+    with get_connection() as conn:
+        doc = conn.execute(
+            """
+            SELECT id, employee_id, file_path, original_filename
+            FROM documents
+            WHERE id = ?
+            """,
+            (document_id,),
+        ).fetchone()
+
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{document_id}' was not found.",
+        )
+
+    _authorize_hr_or_owning_employee(current_user, doc["employee_id"])
+
+    file_path = Path(doc["file_path"])
+    if not file_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Stored document file was not found.",
+        )
+
+    return FileResponse(
+        path=file_path,
+        filename=doc["original_filename"],
+        content_disposition_type="inline",
+    )

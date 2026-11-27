@@ -3,11 +3,14 @@
 from datetime import date
 import re
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 EMPLOYEE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 TaskStatus = Literal["Pending", "Completed"]
+EmployeeType = Literal["Fresher", "Experienced"]
+DocumentStatus = Literal["Missing", "Uploaded", "Approved", "Rejected"]
+DocumentReviewStatus = Literal["Approved", "Rejected"]
 
 
 class EmployeeCreate(BaseModel):
@@ -18,6 +21,7 @@ class EmployeeCreate(BaseModel):
     department: str = Field(..., min_length=2, max_length=60)
     job_role: str = Field(..., min_length=2, max_length=80)
     joining_date: date
+    employee_type: EmployeeType = "Fresher"
 
     @field_validator("employee_name", "employee_id", "department", "job_role", mode="before")
     @classmethod
@@ -47,6 +51,9 @@ class EmployeeResponse(BaseModel):
     department: str
     job_role: str
     joining_date: str
+    employee_type: EmployeeType = "Fresher"
+    approved_documents_count: int = 0
+    required_documents_count: int = 4
     created_at: str
 
 
@@ -77,7 +84,7 @@ class TaskStatusUpdate(BaseModel):
     status: TaskStatus
 
 
-UserRole = Literal["HR", "IT", "Manager", "Employee"]
+UserRole = Literal["HR", "IT", "Manager", "Finance", "Employee"]
 
 
 class LoginRequest(BaseModel):
@@ -181,3 +188,33 @@ class DepartmentTaskResponse(OnboardingTaskResponse):
     """Task record enriched with employee_name for department task dashboards."""
 
     employee_name: str
+
+
+class DocumentItemResponse(BaseModel):
+    """Status and metadata for a required onboarding document."""
+
+    id: int | None = None
+    employee_id: str
+    document_type: str
+    original_filename: str | None = None
+    status: DocumentStatus
+    review_comment: str | None = None
+    uploaded_at: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
+
+
+class DocumentReviewRequest(BaseModel):
+    """Payload for HR document approval or rejection."""
+
+    status: DocumentReviewStatus
+    comment: str | None = None
+
+    @model_validator(mode="after")
+    def require_comment_on_reject(self):
+        """Ensure HR provides a non-empty reason when rejecting a document."""
+        if self.comment is not None:
+            self.comment = self.comment.strip()
+        if self.status == "Rejected" and not self.comment:
+            raise ValueError("A review comment is required when rejecting a document.")
+        return self

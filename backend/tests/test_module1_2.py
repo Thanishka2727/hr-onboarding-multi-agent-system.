@@ -84,8 +84,9 @@ def test_employee_and_onboarding_task_lifecycle(hr_client: TestClient) -> None:
     tasks = list_resp.json()
     assert len(tasks) == len(gen_data["tasks"])
 
-    # 5. PATCH /api/tasks/{task_id} to Completed
-    target_task_id = tasks[0]["task_id"]
+    # 5. PATCH /api/tasks/{task_id} to Completed (HR updates an HR-assigned task)
+    hr_task = next(t for t in tasks if t["assigned_department"] == "HR")
+    target_task_id = hr_task["task_id"]
     patch_resp = hr_client.patch(
         f"/api/tasks/{target_task_id}",
         json={"status": "Completed"},

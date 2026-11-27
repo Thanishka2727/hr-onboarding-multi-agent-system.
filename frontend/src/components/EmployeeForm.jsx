@@ -16,6 +16,7 @@ const INITIAL_FORM = {
   department: "",
   job_role: "",
   joining_date: "",
+  employee_type: "Fresher",
 };
 
 const EMPLOYEE_ID_REGEX = /^[A-Za-z0-9_-]+$/;
@@ -99,6 +100,7 @@ export default function EmployeeForm({ onCreateEmployee }) {
         department: formData.department.trim(),
         job_role: formData.job_role.trim(),
         joining_date: formData.joining_date,
+        employee_type: formData.employee_type,
       });
 
       setFormData(INITIAL_FORM);
@@ -217,6 +219,20 @@ export default function EmployeeForm({ onCreateEmployee }) {
           {fieldErrors.joining_date && (
             <span className="field-error">{fieldErrors.joining_date}</span>
           )}
+        </div>
+
+        <div className="form-group">
+          <label htmlFor="employee_type">Employee Type</label>
+          <select
+            id="employee_type"
+            name="employee_type"
+            value={formData.employee_type}
+            onChange={handleChange}
+            disabled={isSubmitting}
+          >
+            <option value="Fresher">Fresher</option>
+            <option value="Experienced">Experienced</option>
+          </select>
         </div>
 
         <button className="btn-primary" type="submit" disabled={isSubmitting}>

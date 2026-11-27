@@ -104,7 +104,10 @@ def test_employee_progress_percentage(client: TestClient) -> None:
     tasks = gen_resp.json()["tasks"]
     assert len(tasks) == 7
 
-    for task in tasks[:2]:
+    hr_tasks = [t for t in tasks if t["assigned_department"] == "HR"][:2]
+    assert len(hr_tasks) == 2
+
+    for task in hr_tasks:
         patch_resp = client.patch(
             f"/api/tasks/{task['task_id']}",
             headers=hr_headers,
